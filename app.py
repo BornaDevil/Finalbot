@@ -68,6 +68,10 @@ def block_user(user_id):
     cursor.execute("UPDATE users SET is_blocked = 1 WHERE user_id = ?", (user_id,))
     conn.commit()
 
+def unblock_user(user_id):
+    cursor.execute("UPDATE users SET is_blocked = 0 WHERE user_id = ?", (user_id,))
+    conn.commit()
+
 def save_message(from_user_id, to_user_id, text):
     cursor.execute(
         "INSERT INTO messages (from_user_id, to_user_id, message_text) VALUES (?, ?, ?)",
@@ -127,7 +131,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if target_id != user_id:
                     context.user_data['target_user_id'] = target_id
                     await update.message.reply_text(
-                        f"🔹 شما در حال ارسال پیام ناشناس به کاربری با آیدی {target_id} هستید.\n"
+                        f"🔹 شما در حال ارسال پیام ناشناس به یک کاربر هستید.\n"
                         "📝 پیام خود را بفرستید."
                     )
                     logger.info(f"🔹 کاربر {user_id} در حالت ارسال به {target_id} قرار گرفت.")
@@ -221,7 +225,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ---------- زیرتوابع پیام ----------
 async def _do_anonymous_message(update, context, user_id, target_id, text):
-    """ارسال پیام ناشناس با دکمه‌ی پاسخ ناشناس"""
+    """ارسال پیام ناشناس با دکمه‌ی پاسخ ناشناس (بدون نمایش آیدی)"""
     logger.info(f"📩 ارسال پیام ناشناس از {user_id} به {target_id}")
     save_message(user_id, target_id, text)
 
@@ -237,16 +241,20 @@ async def _do_anonymous_message(update, context, user_id, target_id, text):
         await update.message.reply_text("✅ پیام شما با موفقیت ارسال شد.")
         logger.info(f"✅ پیام با موفقیت به {target_id} ارسال شد.")
 
+        # لاگ کامل برای ادمین‌ها (با آیدی، یوزرنیم و نام)
         admins = get_all_admins()
+        sender_name, sender_username = get_user_info(user_id)
         for admin_id in admins:
             try:
                 await context.bot.send_message(
                     chat_id=admin_id,
                     text=(
                         f"📬 پیام ناشناس ارسال شد:\n"
-                        f"از: {user_id}\n"
+                        f"👤 نام: {sender_name}\n"
+                        f"🆔 آیدی عددی: {user_id}\n"
+                        f"📛 یوزرنیم: @{sender_username if sender_username else 'ندارد'}\n"
                         f"به: {target_id}\n"
-                        f"متن: {text[:100]}"
+                        f"📝 متن: {text[:100]}"
                     )
                 )
             except Exception:
@@ -268,7 +276,7 @@ async def _do_anonymous_message(update, context, user_id, target_id, text):
         context.user_data.pop('target_user_id', None)
 
 async def _do_anonym_reply(update, context, user_id, target_id, text):
-    """ارسال پاسخ ناشناس به کاربر اصلی"""
+    """ارسال پاسخ ناشناس به کاربر اصلی (بدون نمایش آیدی)"""
     logger.info(f"🔒 پاسخ ناشناس از {user_id} به {target_id}")
     save_message(user_id, target_id, text)
 
@@ -280,16 +288,20 @@ async def _do_anonym_reply(update, context, user_id, target_id, text):
         await update.message.reply_text("✅ پاسخ ناشناس شما با موفقیت ارسال شد.")
         logger.info(f"✅ پاسخ ناشناس به {target_id} ارسال شد.")
 
+        # لاگ کامل برای ادمین‌ها
         admins = get_all_admins()
+        sender_name, sender_username = get_user_info(user_id)
         for admin_id in admins:
             try:
                 await context.bot.send_message(
                     chat_id=admin_id,
                     text=(
                         f"🔒 پاسخ ناشناس ارسال شد:\n"
-                        f"از: {user_id}\n"
+                        f"👤 نام: {sender_name}\n"
+                        f"🆔 آیدی عددی: {user_id}\n"
+                        f"📛 یوزرنیم: @{sender_username if sender_username else 'ندارد'}\n"
                         f"به: {target_id}\n"
-                        f"متن: {text[:100]}"
+                        f"📝 متن: {text[:100]}"
                     )
                 )
             except Exception:
@@ -314,8 +326,8 @@ async def _do_user_to_admin(update, context, user, user_id, text):
     log_msg = (
         f"📩 پیام جدید از طرف کاربر:\n"
         f"👤 نام: {first_name}\n"
-        f"🆔 آیدی: {user_id}\n"
-        f"📛 یوزرنیم: @{username}\n\n"
+        f"🆔 آیدی عددی: {user_id}\n"
+        f"📛 یوزرنیم: @{username if username else 'ندارد'}\n\n"
         f"📝 متن:\n{text}"
     )
     keyboard = [
@@ -434,12 +446,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         data = query.data
 
-        # پاسخ ناشناس (برای همه کاربران)
+        # پاسخ ناشناس (برای همه کاربران) - بدون نمایش آیدی
         if data.startswith("anonym_reply_"):
             original_sender_id = int(data.split("_")[2])
             context.user_data['anonym_reply_to'] = original_sender_id
             await query.edit_message_text(
-                f"🔒 شما در حال پاسخ ناشناس به کاربری با آیدی {original_sender_id} هستید.\n"
+                "🔒 شما در حال پاسخ ناشناس به یک کاربر هستید.\n"
                 "📝 پیام خود را بفرستید."
             )
             return
@@ -456,11 +468,13 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             text = "📋 لاگ پیام‌های اخیر:\n\n"
             for from_id, to_id, msg, created in messages:
-                from_name, _ = get_user_info(from_id)
-                to_name, _ = get_user_info(to_id)
+                from_name, from_username = get_user_info(from_id)
+                to_name, to_username = get_user_info(to_id)
                 text += (
-                    f"🆔 از {from_name} ({from_id}) به {to_name} ({to_id}):\n"
-                    f"\"{msg[:40]}{'...' if len(msg) > 40 else ''}\"\n\n"
+                    f"👤 از: {from_name} (@{from_username if from_username else 'ندارد'}) [{from_id}]\n"
+                    f"به: {to_name} (@{to_username if to_username else 'ندارد'}) [{to_id}]\n"
+                    f"💬 {msg[:40]}{'...' if len(msg) > 40 else ''}\n"
+                    f"{'─' * 20}\n"
                 )
             await query.edit_message_text(text)
 
