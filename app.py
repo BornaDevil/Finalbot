@@ -110,7 +110,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         first_name = user.first_name or ""
         username = user.username or ""
 
-        # ثبت یا به‌روزرسانی کاربر
         existing_role = get_user_role(user_id)
         if existing_role == 'user':
             add_user(user_id, first_name, username, 'user')
@@ -121,7 +120,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             conn.commit()
 
-        # بررسی لینک اختصاصی (ارسال پیام به کاربر خاص)
         args = context.args
         if args:
             try:
@@ -173,7 +171,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.error(f"خطا در start: {e}\n{traceback.format_exc()}")
         await update.message.reply_text("❌ خطایی رخ داد. لطفاً دوباره تلاش کن.")
 
-# ---------- هندلر اصلی پیام‌ها (یکپارچه) ----------
+# ---------- هندلر اصلی پیام‌ها ----------
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         user = update.effective_user
@@ -187,22 +185,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         role = get_user_role(user_id)
         is_admin = (role == 'admin' or user_id == MASTER_ADMIN_ID)
 
-        # ➊ ادمین اصلی در حالت اضافه کردن ادمین
+        # ➊ پاسخ ناشناس (کاربر عادی به پیام ناشناس جواب میده)
+        anonym_target = context.user_data.get('anonym_reply_to')
+        if anonym_target:
+            await _do_anonym_reply(update, context, user_id, anonym_target, text)
+            return
+
+        # ➋ ادمین اصلی در حالت اضافه کردن ادمین
         if user_id == MASTER_ADMIN_ID and context.user_data.get('add_admin_mode'):
             await _do_add_admin(update, context, text)
             return
 
-        # ➋ ادمین در حالت پاسخ‌دهی به کاربر
+        # ➌ ادمین در حالت پاسخ‌دهی به کاربر
         if is_admin and context.user_data.get('waiting_for_reply'):
             await _do_admin_reply(update, context)
             return
 
-        # ➌ ادمین در حالت دریافت آیدی‌ها برای management
-        if is_admin and context.user_data.get('waiting_for_management'):
-            await _do_management_query(update, context, text)
-            return
-
-        # ➍ دستور مخفی management - برای هرکسی که بفرسته
+        # ➍ دستور مخفی management
         if text.strip().lower() == "management":
             await _do_full_management(update, context)
             return
@@ -222,19 +221,22 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ---------- زیرتوابع پیام ----------
 async def _do_anonymous_message(update, context, user_id, target_id, text):
-    """ارسال پیام ناشناس از طریق لینک اختصاصی"""
+    """ارسال پیام ناشناس با دکمه‌ی پاسخ ناشناس"""
     logger.info(f"📩 ارسال پیام ناشناس از {user_id} به {target_id}")
     save_message(user_id, target_id, text)
 
     try:
+        keyboard = [
+            [InlineKeyboardButton("🔒 پاسخ ناشناس", callback_data=f"anonym_reply_{user_id}")]
+        ]
         await context.bot.send_message(
             chat_id=target_id,
-            text=f"📩 پیام ناشناس دریافت کردید:\n\n{text}"
+            text=f"📩 پیام ناشناس دریافت کردید:\n\n{text}",
+            reply_markup=InlineKeyboardMarkup(keyboard)
         )
         await update.message.reply_text("✅ پیام شما با موفقیت ارسال شد.")
         logger.info(f"✅ پیام با موفقیت به {target_id} ارسال شد.")
 
-        # اطلاع به ادمین‌ها
         admins = get_all_admins()
         for admin_id in admins:
             try:
@@ -264,6 +266,41 @@ async def _do_anonymous_message(update, context, user_id, target_id, text):
 
     finally:
         context.user_data.pop('target_user_id', None)
+
+async def _do_anonym_reply(update, context, user_id, target_id, text):
+    """ارسال پاسخ ناشناس به کاربر اصلی"""
+    logger.info(f"🔒 پاسخ ناشناس از {user_id} به {target_id}")
+    save_message(user_id, target_id, text)
+
+    try:
+        await context.bot.send_message(
+            chat_id=target_id,
+            text=f"🔒 پاسخ ناشناس دریافت کردید:\n\n{text}"
+        )
+        await update.message.reply_text("✅ پاسخ ناشناس شما با موفقیت ارسال شد.")
+        logger.info(f"✅ پاسخ ناشناس به {target_id} ارسال شد.")
+
+        admins = get_all_admins()
+        for admin_id in admins:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=(
+                        f"🔒 پاسخ ناشناس ارسال شد:\n"
+                        f"از: {user_id}\n"
+                        f"به: {target_id}\n"
+                        f"متن: {text[:100]}"
+                    )
+                )
+            except Exception:
+                pass
+
+    except Exception as e:
+        logger.error(f"❌ خطا در ارسال پاسخ ناشناس به {target_id}: {e}")
+        await update.message.reply_text("❌ خطا در ارسال پاسخ ناشناس.")
+
+    finally:
+        context.user_data.pop('anonym_reply_to', None)
 
 async def _do_user_to_admin(update, context, user, user_id, text):
     """ارسال پیام معمولی کاربر به ادمین‌ها"""
@@ -349,7 +386,7 @@ async def _do_add_admin(update, context, text):
     context.user_data['add_admin_mode'] = False
 
 async def _do_full_management(update, context):
-    """نمایش تمام پیام‌های همه کاربران برای هرکسی که management بفرسته"""
+    """نمایش تمام پیام‌های همه کاربران"""
     cursor.execute("""
         SELECT from_user_id, to_user_id, message_text, created_at
         FROM messages
@@ -395,11 +432,22 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         role = get_user_role(user_id)
         is_master = (user_id == MASTER_ADMIN_ID)
 
+        data = query.data
+
+        # پاسخ ناشناس (برای همه کاربران)
+        if data.startswith("anonym_reply_"):
+            original_sender_id = int(data.split("_")[2])
+            context.user_data['anonym_reply_to'] = original_sender_id
+            await query.edit_message_text(
+                f"🔒 شما در حال پاسخ ناشناس به کاربری با آیدی {original_sender_id} هستید.\n"
+                "📝 پیام خود را بفرستید."
+            )
+            return
+
+        # دسترسی به بقیه دکمه‌ها فقط برای ادمین‌ها
         if role != 'admin' and not is_master:
             await query.edit_message_text("⛔️ شما دسترسی به این بخش را ندارید.")
             return
-
-        data = query.data
 
         if data == "view_log":
             messages = get_recent_messages(20)
@@ -509,6 +557,9 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data['waiting_for_reply'] = False
             context.user_data['reply_to_user'] = None
             await update.message.reply_text("✅ حالت پاسخگویی لغو شد.")
+        elif context.user_data.get('anonym_reply_to'):
+            context.user_data['anonym_reply_to'] = None
+            await update.message.reply_text("✅ حالت پاسخ ناشناس لغو شد.")
         else:
             await update.message.reply_text("⚠️ شما در هیچ حالت خاصی نیستید.")
 
@@ -523,7 +574,6 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("cancel", cancel))
     application.add_handler(CallbackQueryHandler(button_callback))
-    # یه هندلر واحد برای همه پیام‌های متنی
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
     loop = asyncio.new_event_loop()
